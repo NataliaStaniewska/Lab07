@@ -3,8 +3,52 @@ from pydantic import BaseModel
 from sklearn.linear_model import LinearRegression
 import numpy as np
 import os
+import pandas as pd
+from sklearn.datasets import make_classification
 
 app = FastAPI()
+
+######## LAB 07 ###########
+
+# Generowanie zbioru historycznego
+X_train, y_train = make_classification(
+    n_samples=1000,
+    n_features=5,
+    random_state=42
+)
+
+df_train = pd.DataFrame(
+    X_train,
+    columns=[f"feature_{i}" for i in range(5)]
+)
+
+df_train["target"] = y_train
+
+
+# Generowanie zbióru produkcyjnego
+X_prod, y_prod = make_classification(
+    n_samples=300,
+    n_features=5,
+    random_state=999
+)
+
+df_prod = pd.DataFrame(
+    X_prod,
+    columns=[f"feature_{i}" for i in range(5)]
+)
+
+df_prod["target"] = y_prod
+
+# Wyświetlenie wygenerowanych zbioróws
+print("Dane historyczne:")
+print(df_train.head())
+
+print("\nDane produkcyjne:")
+print(df_prod.head())
+
+
+
+
 
 @app.get("/")
 def read_root():
