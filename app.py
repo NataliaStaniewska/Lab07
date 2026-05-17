@@ -1,14 +1,12 @@
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-from sklearn.linear_model import LinearRegression
-import numpy as np
-import os
 import pandas as pd
 from sklearn.datasets import make_classification
-
-app = FastAPI()
-
-######## LAB 07 ###########
+from sklearn.ensemble import RandomForestClassifier
+from evidently import Dataset
+from evidently import DataDefinition
+from evidently import Report
+from evidently.presets import DataDriftPreset
+from evidently.presets import ClassificationPreset
+from evidently import BinaryClassification
 
 # Generowanie zbioru historycznego
 X_train, y_train = make_classification(
@@ -25,7 +23,7 @@ df_train = pd.DataFrame(
 df_train["target"] = y_train
 
 
-# Generowanie zbióru produkcyjnego
+# Generowanie zbioru produkcyjnego
 X_prod, y_prod = make_classification(
     n_samples=300,
     n_features=5,
@@ -39,7 +37,7 @@ df_prod = pd.DataFrame(
 
 df_prod["target"] = y_prod
 
-# Wyświetlenie wygenerowanych zbioróws
+# Wyświetlenie wygenerowanych zbiorów
 print("Dane historyczne:")
 print(df_train.head())
 
@@ -47,47 +45,121 @@ print("\nDane produkcyjne:")
 print(df_prod.head())
 
 
+# Trenowanie modelu klasyfikacyjnego
+model = RandomForestClassifier(random_state=42)
+
+model.fit(
+    df_train.drop("target", axis=1),
+    df_train["target"]
+)
+
+# Uzyskanie predykcji na zbiorze historycznym
+df_train["prediction"] = model.predict(
+    df_train.drop("target", axis=1)
+)
+# Uzyskanie predykcji na zbiorze produkcyjnym
+df_prod["prediction"] = model.predict(
+    df_prod.drop("target", axis=1)
+)
+
+# Wyświetlenie danych produkcyjnych z predykcją
+print("\nDane produkcyjne z predykcją:")
+print(df_prod.head())
 
 
+#Wstępna analiza danych
 
-@app.get("/")
-def read_root():
-    return {"message": "Hello"}
+print("\nLiczba rekordów w zbiorze historycznym:")
+print(len(df_train))
 
+print("\nLiczba rekordów w zbiorze produkcyjnym:")
+print(len(df_prod))
 
+print("\nTypy danych w zbiorze historycznym:")
+print(df_train.dtypes)
 
-# DODANIE MODELU
+print("\nTypy danych w zbiorze produkcyjnym:")
+print(df_prod.dtypes)
 
-# dane treningowe
-X = np.array([[1], [2], [3], [4], [5]])
-y = np.array([2, 4, 6, 8, 10])
+print("\nPodstawowe statystyki zbioru historycznego:")
+print(df_train.describe())
 
-# trenowanie modelu
-model = LinearRegression()
-model.fit(X, y)
-
-# model danych wejściowych do endpointu
-class InputData(BaseModel):
-    x: float
-
-@app.post("/predict")
-def predict(data: InputData):
-    prediction = model.predict([[data.x]])
-    return {
-        "x": data.x,
-        "prediction": float(prediction[0])
-    }
+print("\nPodstawowe statystyki zbioru produkcyjnego:")
+print(df_prod.describe())
 
 
-@app.get("/info")
-def info():
-    return {
-        "model_type": "LinearRegression",
-        "number_of_features": 1,
-        "training_samples": len(X),
-        "model_version": os.getenv("MODEL_VERSION", "brak")
-    }
+# Wykrywanie driftu danych z biblioteką Evidently AI
+# Lista cech, które będziemy porównywać
+feature_columns = [f"feature_{i}" for i in range(5)]
 
-@app.get("/health")
-def health():
-    return {"status": "ok"}
+# Definicja danych
+data_definition = DataDefinition(
+    numerical_columns=feature_columns
+)
+# Dane historyczne
+reference_data = Dataset.from_pandas(
+    df_train[feature_columns],
+    data_definition=data_definition
+)
+# Dane produkcyjne
+current_data = Dataset.from_pandas(
+    df_prod[feature_columns],
+    data_definition=data_definition
+)
+
+# Utworzenie raportu
+data_drift_report = Report([
+    DataDriftPreset()
+])
+
+# Uruchomienie raportu
+data_drift_result = data_drift_report.run(
+    current_data=current_data,
+    reference_data=reference_data
+)
+
+# Zapis raportu do HTML
+data_drift_result.save_html("data_drift_report.html")
+
+print("\nRaport Data Drift został zapisany do pliku: data_drift_report.html")
+
+
+# Analiza jakości predykcji po wdrożeniu
+# Definicja danych dla raportu klasyfikacji
+classification_data_definition = DataDefinition(
+    classification=[
+        BinaryClassification(
+            target="target",
+            prediction_labels="prediction",
+            pos_label=1
+        )
+    ],
+    numerical_columns=feature_columns,
+    categorical_columns=["target", "prediction"]
+)
+
+# Zbiór historyczny z targetem i predykcją
+reference_classification_data = Dataset.from_pandas(
+    df_train[feature_columns + ["target", "prediction"]],
+    data_definition=classification_data_definition
+)
+
+# Zbiór produkcyjny z targetem i predykcją
+current_classification_data = Dataset.from_pandas(
+    df_prod[feature_columns + ["target", "prediction"]],
+    data_definition=classification_data_definition
+)
+
+# Utworzenie raportu jakości klasyfikacji
+classification_report = Report([
+    ClassificationPreset()
+])
+
+# Uruchomienie raportu
+classification_result = classification_report.run(
+    current_data=current_classification_data,
+    reference_data=reference_classification_data
+)
+
+# Zapis raportu do pliku HTML
+classification_result.save_html("classification_report.html")
